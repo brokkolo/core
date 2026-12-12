@@ -86,6 +86,7 @@ class FreeboxDevice(ScannerEntity):
                     device["last_time_reachable"]
                 ),
                 "last_time_activity": datetime.fromtimestamp(device["last_activity"]),
+                **wifi_info_for_freebox_device(device),
             }
         else:
             # router
@@ -150,3 +151,12 @@ def ipv4_for_freebox_device(device: dict[str, Any]) -> str | None:
             connectivity.get("last_time_reachable", 0),
         ),
     )["addr"]
+
+
+def wifi_info_for_freebox_device(device: dict[str, Any]) -> dict[str, str]:
+    """Return the Wi-Fi network of a device connected to the Freebox Wi-Fi."""
+    if not device["active"]:
+        return {}
+
+    wifi = device.get("access_point", {}).get("wifi_information", {})
+    return {key: wifi[key] for key in ("ssid", "band") if wifi.get(key)}

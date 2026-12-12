@@ -267,3 +267,72 @@ async def test_device_tracker_ip_updates_and_disconnects(
     assert state is not None
     assert state.state == "not_home"
     assert state.attributes["ip"] == "192.168.1.20"
+
+
+@pytest.mark.parametrize(
+    ("access_point", "expected"),
+    [
+        pytest.param(
+            {
+                "type": "gateway",
+                "wifi_information": {"band": "5g", "ssid": "My network", "signal": -50},
+            },
+            {"band": "5g", "ssid": "My network"},
+            id="wifi",
+        ),
+        pytest.param({"type": "gateway"}, {}, id="wired"),
+        pytest.param(None, {}, id="not-reported"),
+    ],
+)
+async def test_device_tracker_wifi_info(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    router: Mock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    access_point: dict | None,
+    expected: dict[str, str],
+) -> None:
+    """Test the Wi-Fi attributes exist only while the device is connected."""
+    hosts = deepcopy(DATA_LAN_GET_HOSTS_LIST)
+    host = next(
+        host for host in hosts if host["l2ident"]["id"].lower() == "8c:97:ea:00:00:00"
+    )
+    host["active"] = True
+    host.pop("access_point", None)
+    if access_point is not None:
+        host["access_point"] = access_point
+    router().lan.get_hosts_list.side_effect = lambda interface: (
+        hosts if interface == "pub" else []
+    )
+
+    with patch.object(
+        Entity,
+        "entity_registry_enabled_default",
+        new_callable=PropertyMock,
+        return_value=True,
+    ):
+        entry = await setup_platform(hass, DEVICE_TRACKER_DOMAIN)
+    device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, "8c:97:ea:00:00:00"), entry.entry_id
+    )
+    assert device is not None
+    tracker = next(
+        entity
+        for entity in er.async_entries_for_device(entity_registry, device.id)
+        if entity.domain == DEVICE_TRACKER_DOMAIN
+    )
+    state = hass.states.get(tracker.entity_id)
+    assert state is not None
+    assert {
+        key: value for key, value in state.attributes.items() if key in ("ssid", "band")
+    } == expected
+
+    host["active"] = False
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get(tracker.entity_id)
+    assert state is not None
+    assert "ssid" not in state.attributes
+    assert "band" not in state.attributes
